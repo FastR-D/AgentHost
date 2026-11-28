@@ -29,8 +29,14 @@ type Server struct {
 }
 
 func New(eng *engine.Engine, token string, static fs.FS, info map[string]any) http.Handler {
+	return NewWithHarness(eng, token, static, info, HarnessGateway{})
+}
+
+func NewWithHarness(eng *engine.Engine, token string, static fs.FS, info map[string]any, harness HarnessGateway) http.Handler {
 	s := &Server{eng: eng, token: token, static: static, info: info}
 	mux := http.NewServeMux()
+	mux.Handle("/api/harness/v1/", s.harnessProxy(harness))
+	mux.Handle("/api/harness-admin/v1/", s.harnessProxy(harness))
 	mux.HandleFunc("/api/", s.handleAPI)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "ok") })
 	mux.HandleFunc("/", s.handleStatic)

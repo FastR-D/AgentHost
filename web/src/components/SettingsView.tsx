@@ -5,6 +5,7 @@ import { api } from "../api";
 import { useStore, guard, toast } from "../store";
 import type { CheckResult, SettingsView as SV } from "../types";
 import { CopyButton } from "./ServersView";
+import { HarnessSettings } from "./HarnessSettings";
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -159,6 +160,8 @@ export function SettingsView() {
           <h1 className="text-lg font-semibold">设置</h1>
           <span className="text-[12px] text-faint">对所有服务器生效，不需要登录到服务器上配置</span>
         </div>
+
+        <HarnessSettings />
 
         <section className="space-y-3 rounded-xl border border-line p-4">
           <div className="flex items-center gap-2 font-medium">

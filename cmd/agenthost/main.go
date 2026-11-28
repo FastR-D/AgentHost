@@ -153,9 +153,15 @@ func main() {
 		"authEnabled":    token != "",
 	}
 
+	harness := server.HarnessGateway{URL: os.Getenv("AGENTHOST_HARNESS_URL"), Token: os.Getenv("AGENTHOST_HARNESS_TOKEN")}
+	if err := harness.Validate(); err != nil {
+		fatal("Harness gateway configuration", err)
+	}
+	info["harnessEnabled"] = harness.URL != ""
+	info["harnessProtocolVersion"] = 1
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           server.New(eng, token, static, info),
+		Handler:           server.NewWithHarness(eng, token, static, info, harness),
 		ReadHeaderTimeout: 15 * time.Second,
 	}
 	slog.Info("AgentHost started", "addr", ln.Addr().String(), "workspace", *workspace, "data", *dataDir, "codex", codexVersion)
