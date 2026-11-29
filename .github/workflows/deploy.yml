@@ -1,44 +1,62 @@
-name: Deploy
-
-# Runs automatically after a Release is published (i.e. after release.yml succeeds).
-# Can also be triggered manually from the Actions tab.
+name: Validate and deploy AgentHost
 on:
-  release:
-    types: [published]
+  push:
+    tags: ['v*-deploy.*']
   workflow_dispatch:
-    inputs:
-      host:
-        description: "SSH target (e.g. root@1.2.3.4)"
-        required: false
-        default: ""
-
+permissions:
+  contents: read
 jobs:
-  deploy:
-    name: Deploy to server
-    runs-on: ubuntu-latest
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: "3.12"
-
-      - name: Install Fabric
-        run: pip install fabric
-
-      - name: Write SSH key
-        run: |
-          mkdir -p ~/.ssh
-          echo "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          echo "StrictHostKeyChecking no" >> ~/.ssh/config
-
-      - name: Deploy
-        env:
-          AGENTHOST_HOST: ${{ inputs.host || secrets.DEPLOY_HOST }}
-          AGENTHOST_DIR:  ${{ secrets.DEPLOY_DIR || '/opt/agenthost' }}
-        run: |
-          cd deploy
-          fab deploy --host "$AGENTHOST_HOST" \
-            -i ~/.ssh/deploy_key
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund && npm run build
+        working-directory: web
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
+      - run: CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.buildCommit=$GITHUB_SHA" -o bin/agenthost ./cmd/agenthost
+      - name: Checkout fixed FastDeploy packager
+        uses: actions/checkout@v4
+        with:
+          repository: FastR-D/FastDeploy
+          ref: 76dbc03270339f5bef3a453164199d4f0008d08d
+          path: .fastdeploy-tools
+          persist-credentials: false
+      - run: python3 .fastdeploy-tools/scripts/package.py agenthost --output "$RUNNER_TEMP/release"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ github.sha }}
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          retention-days: 7
+  deploy:
+    needs: validate
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: read
+      actions: read
+    uses: FastR-D/FastDeploy/.github/workflows/deploy.yml@76dbc03270339f5bef3a453164199d4f0008d08d
+    with:
+      app: agenthost
+      artifact-name: release-${{ github.sha }}
+      runtime-env: |
+        AGENTHOST_ADDR=127.0.0.1:8080
+        AGENTHOST_DATA=/home/dev/agenthost-shared/data
+        AGENTHOST_WORKSPACE=/home/dev/agenthost-shared/workspace
+        AGENTHOST_LOCAL_NODE=off
+        AGENTHOST_HARNESS_URL=http://127.0.0.1:4781
+    secrets:
+      SSH_HOST: ${{ secrets.CLOUD_SSH_HOST }}
+      SSH_PORT: ${{ secrets.CLOUD_SSH_PORT }}
+      SSH_USER: ${{ secrets.CLOUD_SSH_USER }}
+      SSH_PRIVATE_KEY: ${{ secrets.CLOUD_SSH_PRIVATE_KEY }}
+      SSH_KNOWN_HOSTS: ${{ secrets.CLOUD_SSH_KNOWN_HOSTS }}
+      runtime-secrets: ${{ secrets.AGENTHOST_RUNTIME_SECRETS }}

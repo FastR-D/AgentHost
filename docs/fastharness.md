@@ -13,3 +13,5 @@ FastPPT/Write 使用 workspace profiles，FastFigure 使用 review profiles。�
 管理员可通过 `/api/harness-admin/v1/status` 查看运行时的隔离状态。该入口只允许 GET，仍要求现有 AgentHost 管理员身份，不转发用户任务；Runtime 拒绝用管理 token 创建会话或执行任务。前端显示固定镜像与容器引擎是否可用；可用不等于真实提供商和生产容量已经验收。
 
 Runtime 云端执行必须配置固定摘要的 `FASTHARNESS_RUNNER_IMAGE`。缺少隔离配置时返回 `ISOLATION_UNAVAILABLE`，网关保留该错误，不降级到共享主机 CLI。profile env 只允许对应提供商的 API key 和 HTTPS base URL，密钥由容器外模型代理持有。
+
+生产发布使用 `v*-deploy.*` 标签，验证前端和 Go 后由固定版本 FastDeploy 部署同一次构建产物，失败恢复原版本及配置。生产云端网关默认关闭本机执行，仅通过独立 Runtime 运行产品任务。CI 不再执行旧 Fabric 部署脚本，也不输出管理员或节点令牌。
