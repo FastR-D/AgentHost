@@ -27,7 +27,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: FastR-D/FastDeploy
-          ref: 76dbc03270339f5bef3a453164199d4f0008d08d
+          ref: b13719cbb9fbafbd5087f17bb30d455da74dd236
           path: .fastdeploy-tools
           persist-credentials: false
       - run: python3 .fastdeploy-tools/scripts/package.py agenthost --output "$RUNNER_TEMP/release"
@@ -43,7 +43,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    uses: FastR-D/FastDeploy/.github/workflows/deploy.yml@76dbc03270339f5bef3a453164199d4f0008d08d
+    uses: FastR-D/FastDeploy/.github/workflows/deploy.yml@b13719cbb9fbafbd5087f17bb30d455da74dd236
     with:
       app: agenthost
       artifact-name: release-${{ github.sha }}
