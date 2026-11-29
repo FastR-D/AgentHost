@@ -66,7 +66,7 @@
 - **JS chunk 拆分**: 主 chunk 862KB→164KB（gzip 257→46KB），二次访问命中缓存
 
 ### GitHub CI
-- `ci.yml`: test + build linux/amd64 + docker smoke test
+- `ci.yml`: test + build linux/amd64 + docker build
 - `release.yml`: 打 tag 发 Release，tarball 包含 binary+start.sh+compose+DEPLOY.md
 - `deploy.yml`: release 发布后自动 SSH 部署（需配 `DEPLOY_SSH_KEY` / `DEPLOY_HOST` secrets）
 

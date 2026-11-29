@@ -10,6 +10,7 @@ on:
 
 jobs:
   build-linux-amd64:
+    if: ${{ !contains(github.ref_name, '-deploy.') }}
     name: Build linux/amd64 binary
     runs-on: ubuntu-latest
     permissions:
