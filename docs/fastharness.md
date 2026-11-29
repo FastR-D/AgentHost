@@ -9,3 +9,7 @@ FastPPT/Write 使用 workspace profiles，FastFigure 使用 review profiles。�
 云端 profile 的 `subjects` 使用 `issuer|sub`，例如 `https://cas.fastrd.io|<用户 sub>`；本站 `ADMIN_SUBJECT` 仍仅填写原始 sub。这样切换 issuer 不会复用另一身份源的历史工作区。
 
 `AGENTHOST_HARNESS_URL` 必须是不带路径的 origin；对产品公开的 URL 才是 `https://agenthost.fastrd.io/api/harness/v1`。管理员配置接口映射到 Runtime 的 `/api/harness/v1/configuration/profiles`，读取完整非密钥配置；普通 discovery 仍只返回公开能力。保存必须提交读取时的 `expectedVersion`，省略 env 保留已存密钥。
+
+管理员可通过 `/api/harness-admin/v1/status` 查看运行时的隔离状态。该入口只允许 GET，仍要求现有 AgentHost 管理员身份，不转发用户任务；Runtime 拒绝用管理 token 创建会话或执行任务。前端显示固定镜像与容器引擎是否可用；可用不等于真实提供商和生产容量已经验收。
+
+Runtime 云端执行必须配置固定摘要的 `FASTHARNESS_RUNNER_IMAGE`。缺少隔离配置时返回 `ISOLATION_UNAVAILABLE`，网关保留该错误，不降级到共享主机 CLI。profile env 只允许对应提供商的 API key 和 HTTPS base URL，密钥由容器外模型代理持有。

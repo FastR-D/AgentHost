@@ -77,12 +77,20 @@ func (s *Server) harnessProxy(c HarnessGateway) http.Handler {
 				return
 			}
 			// Only configuration is delegated. Admin UI cannot impersonate user sessions.
-			if r.URL.Path != "/api/harness-admin/v1/profiles" {
+			switch r.URL.Path {
+			case "/api/harness-admin/v1/profiles":
+				r.URL.Path = "/api/harness/v1/configuration/profiles"
+			case "/api/harness-admin/v1/status":
+				if r.Method != http.MethodGet {
+					w.WriteHeader(http.StatusMethodNotAllowed)
+					return
+				}
+				r.URL.Path = "/api/harness/v1/info"
+			default:
 				http.NotFound(w, r)
 				return
 			}
 			r.Header.Set("Authorization", "Bearer "+c.Token)
-			r.URL.Path = "/api/harness/v1/configuration/profiles"
 		} else if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 			writeJSON(w, 401, map[string]any{"error": map[string]string{"code": "CAS_AUTH_REQUIRED", "message": "FastCAS bearer token required"}})
 			return

@@ -8,6 +8,7 @@ const initialConfiguration = () => JSON.stringify({
 }, null, 2)
 
 export function HarnessSettings() {
+  const [execution, setExecution] = useState<{available:boolean;isolation:string}|null>(null)
   const [profiles, setProfiles] = useState<AdminHarnessProfile[]>([])
   const [error, setError] = useState(''), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false)
   const [version, setVersion] = useState(0), [config, setConfig] = useState(initialConfiguration)
@@ -16,6 +17,10 @@ export function HarnessSettings() {
     const body = await response.json()
     if (!response.ok) throw new Error(body.error?.message ?? 'Harness 运行时尚未连接')
     setProfiles(body)
+    const status = await fetch('/api/harness-admin/v1/status')
+    const runtime = await status.json()
+    if (!status.ok || !runtime.execution) { setExecution(null); throw new Error('无法确认 Harness 执行隔离状态，请检查运行时版本和连接') }
+    setExecution(runtime.execution)
   }
   useEffect(() => { void refresh().catch(e => setError(e.message)) }, [])
   async function save() {
@@ -42,6 +47,7 @@ export function HarnessSettings() {
       <button className="btn" disabled={busy} onClick={() => { void refresh().catch(e => setError(e.message)) }}>刷新列表</button>
     </div></div>
     <p className="text-[12.5px] text-muted">FastPPT、FastWrite、FastFigure 与独立客户端共用版本化配置。模型密钥保留在服务器；subject 使用 FastCAS issuer 与用户 sub 的精确绑定。</p>
+    {execution && <p role="status" className={execution.available && execution.isolation === 'container' ? 'text-sm text-muted' : 'text-sm text-bad'}>{execution.available && execution.isolation === 'container' ? '隔离容器与固定镜像可用；具体配置仍需通过任务验收。' : '云端执行尚未就绪：请配置隔离容器及固定镜像；不会回退到主机执行。'}</p>}
     {error && <p role="alert" className="text-bad text-sm">{error}</p>}
     {notice && <p role="status" className="text-sm text-muted">{notice}</p>}
     <div className="space-y-2">{profiles.map(p => <div key={p.id} className="flex items-center justify-between gap-3 text-sm">
