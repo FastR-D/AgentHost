@@ -22,10 +22,11 @@ import (
 const cookieName = "agenthost_token"
 
 type Server struct {
-	eng    *engine.Engine
-	token  string // empty: authentication disabled
-	static fs.FS
-	info   map[string]any
+	eng          *engine.Engine
+	token        string // empty: authentication disabled
+	static       fs.FS
+	info         map[string]any
+	workspaceCAS *workspaceCAS
 }
 
 func New(eng *engine.Engine, token string, static fs.FS, info map[string]any) http.Handler {
@@ -33,8 +34,9 @@ func New(eng *engine.Engine, token string, static fs.FS, info map[string]any) ht
 }
 
 func NewWithHarness(eng *engine.Engine, token string, static fs.FS, info map[string]any, harness HarnessGateway) http.Handler {
-	s := &Server{eng: eng, token: token, static: static, info: info}
+	s := &Server{eng: eng, token: token, static: static, info: info, workspaceCAS: workspaceCASFromEnv()}
 	mux := http.NewServeMux()
+	mux.HandleFunc("/api/integrations/fastresearch/workspace", s.workspaceActivity)
 	mux.Handle("/api/harness/v1/", s.harnessProxy(harness))
 	mux.Handle("/api/harness-admin/v1/", s.harnessProxy(harness))
 	mux.HandleFunc("/api/", s.handleAPI)
