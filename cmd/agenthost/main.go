@@ -103,7 +103,7 @@ func main() {
 	} else {
 		slog.Info("this web server does not run tasks itself (AGENTHOST_LOCAL_NODE=off); connect servers with `agenthost node`")
 	}
-	nodes := node.NewRegistry(local, *dataDir, resolveSecret(*dataDir, "AGENTHOST_NODE_TOKEN", "node-token"))
+	nodes := node.NewRegistry(local, *dataDir, resolveSecret(*dataDir, "AGENTHOST_NODE_TOKEN", "node-token"), env("AGENTHOST_LEGACY_NODE_TOKEN", ""))
 
 	cfg := engine.Config{
 		Nodes:             nodes,

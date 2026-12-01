@@ -21,14 +21,19 @@ const (
 )
 
 type consoleCAS struct {
-	client   *fastcas.Client
 	provider *workspaceCAS
-	callback url.URL
+	logins   map[string]consoleLogin
+	secure   bool
 	mu       sync.Mutex
 	pending  map[string]fastcas.Transaction
 	sessions map[string]consoleSession
 	events   []activityEvent
 	sending  bool
+}
+
+type consoleLogin struct {
+	client   *fastcas.Client
+	callback url.URL
 }
 
 type consoleSession struct {
@@ -40,19 +45,43 @@ func newConsoleCAS(provider *workspaceCAS) *consoleCAS {
 	if provider == nil {
 		return nil
 	}
-	callback, err := url.Parse(fastCASSetting("FASTCAS_REDIRECT_URI"))
-	if err != nil || callback.Path != consoleCallback || callback.RawPath != "" || callback.RawQuery != "" || callback.ForceQuery {
+	c := &consoleCAS{provider: provider, logins: make(map[string]consoleLogin), pending: make(map[string]fastcas.Transaction), sessions: make(map[string]consoleSession)}
+	if !c.addLogin(fastCASSetting("FASTCAS_REDIRECT_URI")) {
 		return nil
 	}
-	c := &consoleCAS{provider: provider, callback: *callback, pending: make(map[string]fastcas.Transaction), sessions: make(map[string]consoleSession)}
-	c.client, err = fastcas.New(fastcas.Config{
-		Issuer: provider.issuer, ClientID: provider.clientID, ClientSecret: provider.secret,
-		RedirectURI: callback.String(), AllowLoopbackHTTP: fastCASSetting("FASTCAS_ALLOW_LOOPBACK_HTTP") == "true", HTTPClient: provider.http,
-	}, c)
-	if err != nil {
+	if alias := fastCASSetting("FASTCAS_ALIAS_REDIRECT_URI"); alias != "" && !c.addLogin(alias) {
 		return nil
 	}
 	return c
+}
+
+func (c *consoleCAS) addLogin(raw string) bool {
+	callback, err := url.Parse(raw)
+	if err != nil || callback.Path != consoleCallback || callback.RawPath != "" || callback.RawQuery != "" || callback.ForceQuery || callback.Fragment != "" {
+		return false
+	}
+	secure := callback.Scheme == "https"
+	if len(c.logins) != 0 && c.secure != secure {
+		return false
+	}
+	client, err := fastcas.New(fastcas.Config{
+		Issuer: c.provider.issuer, ClientID: c.provider.clientID, ClientSecret: c.provider.secret,
+		RedirectURI: callback.String(), AllowLoopbackHTTP: fastCASSetting("FASTCAS_ALLOW_LOOPBACK_HTTP") == "true", HTTPClient: c.provider.http,
+	}, c)
+	if err != nil {
+		return false
+	}
+	c.secure = secure
+	c.logins[strings.ToLower(callback.Host)] = consoleLogin{client: client, callback: *callback}
+	return true
+}
+
+func (c *consoleCAS) loginForHost(host string) (consoleLogin, bool) {
+	if c == nil {
+		return consoleLogin{}, false
+	}
+	login, ok := c.logins[strings.ToLower(host)]
+	return login, ok
 }
 
 func (c *consoleCAS) Put(_ context.Context, transaction fastcas.Transaction) error {
@@ -84,7 +113,7 @@ func (c *consoleCAS) Take(_ context.Context, state string) (*fastcas.Transaction
 
 func (c *consoleCAS) setCookie(w http.ResponseWriter, name, value string, lifetime int) {
 	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", MaxAge: lifetime,
-		Secure: c.callback.Scheme == "https", HttpOnly: true, SameSite: http.SameSiteLaxMode})
+		Secure: c.secure, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 }
 
 func consoleReturnTo(raw string) string {
@@ -95,10 +124,10 @@ func consoleReturnTo(raw string) string {
 	return u.String()
 }
 
-func (c *consoleCAS) login(w http.ResponseWriter, r *http.Request) {
+func (c *consoleCAS) login(w http.ResponseWriter, r *http.Request, login consoleLogin) {
 	binding := fastcas.RandomBinding()
-	location, err := c.client.BeginLogin(r.Context(), fastcas.BeginOptions{
-		BrowserBinding: binding, ReturnTo: consoleReturnTo(r.URL.Query().Get("returnTo")), Scopes: []string{"openid", "profile"},
+	location, err := login.client.BeginLogin(r.Context(), fastcas.BeginOptions{
+		BrowserBinding: binding + ":" + login.callback.Host, ReturnTo: consoleReturnTo(r.URL.Query().Get("returnTo")), Scopes: []string{"openid", "profile"},
 	})
 	if err != nil {
 		http.Redirect(w, r, "/?fastcas=unavailable", http.StatusSeeOther)
@@ -108,7 +137,7 @@ func (c *consoleCAS) login(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, location, http.StatusFound)
 }
 
-func (s *Server) finishCASLogin(w http.ResponseWriter, r *http.Request) {
+func (s *Server) finishCASLogin(w http.ResponseWriter, r *http.Request, login consoleLogin) {
 	c := s.console
 	c.setCookie(w, bindingCookie, "", -1)
 	binding, err := r.Cookie(bindingCookie)
@@ -116,9 +145,9 @@ func (s *Server) finishCASLogin(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/?fastcas=failed", http.StatusSeeOther)
 		return
 	}
-	callback := c.callback
+	callback := login.callback
 	callback.RawQuery = r.URL.RawQuery
-	result, err := c.client.FinishLogin(r.Context(), callback.String(), fastcas.FinishOptions{BrowserBinding: binding.Value})
+	result, err := login.client.FinishLogin(r.Context(), callback.String(), fastcas.FinishOptions{BrowserBinding: binding.Value + ":" + callback.Host})
 	if err != nil {
 		http.Redirect(w, r, "/?fastcas=failed", http.StatusSeeOther)
 		return

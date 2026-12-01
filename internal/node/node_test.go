@@ -34,13 +34,22 @@ type fixture struct {
 	ws     string
 }
 
-func startHub(t *testing.T) (*Registry, *httptest.Server) {
-	reg := NewRegistry(nil, t.TempDir(), "secret")
+func startHub(t *testing.T, legacyTokens ...string) (*Registry, *httptest.Server) {
+	reg := NewRegistry(nil, t.TempDir(), "secret", legacyTokens...)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/nodes/connect", reg.HandleConnect)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(func() { reg.Close(); srv.Close() })
 	return reg, srv
+}
+
+func TestLegacyAndPrimaryNodeKeysShareRegistry(t *testing.T) {
+	reg, srv := startHub(t, "older-node-key")
+	startAgent(t, srv, "legacy", "older-node-key")
+	startAgent(t, srv, "primary", "secret")
+	waitUntil(t, "both nodes online in the same registry", func() bool {
+		return online(reg, "legacy") && online(reg, "primary")
+	})
 }
 
 func startAgent(t *testing.T, srv *httptest.Server, name, token string) (context.CancelFunc, chan struct{}, string) {

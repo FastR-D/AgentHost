@@ -23,15 +23,16 @@ import (
 const workspacePath = "/api/integrations/fastresearch/workspace"
 
 type workspaceIssuer struct {
-	server     *httptest.Server
-	key        *rsa.PrivateKey
-	mu         sync.Mutex
-	live       map[string]any
-	status     int
-	jwksURL    string
-	loginNonce string
-	role       string
-	activity   chan []activityEvent
+	server        *httptest.Server
+	key           *rsa.PrivateKey
+	mu            sync.Mutex
+	live          map[string]any
+	status        int
+	jwksURL       string
+	loginNonce    string
+	loginRedirect string
+	role          string
+	activity      chan []activityEvent
 }
 
 func newWorkspaceIssuer(t *testing.T) *workspaceIssuer {
@@ -53,7 +54,11 @@ func newWorkspaceIssuer(t *testing.T) *workspaceIssuer {
 			writeJSON(w, 200, map[string]any{"issuer": f.server.URL, "jwks_uri": jwks, "introspection_endpoint": f.server.URL + "/introspect", "authorization_endpoint": f.server.URL + "/authorize", "token_endpoint": f.server.URL + "/token", "userinfo_endpoint": f.server.URL + "/userinfo"})
 		case "/token":
 			id, secret, ok := r.BasicAuth()
-			if !ok || id != "agenthost" || secret != "secret" || r.FormValue("code") != "issued-code" || r.FormValue("code_verifier") == "" || r.FormValue("redirect_uri") != f.server.URL+consoleCallback {
+			redirect := f.loginRedirect
+			if redirect == "" {
+				redirect = f.server.URL + consoleCallback
+			}
+			if !ok || id != "agenthost" || secret != "secret" || r.FormValue("code") != "issued-code" || r.FormValue("code_verifier") == "" || r.FormValue("redirect_uri") != redirect {
 				t.Error("invalid browser token exchange")
 				w.WriteHeader(400)
 				return
@@ -118,6 +123,7 @@ func newWorkspaceIssuer(t *testing.T) *workspaceIssuer {
 	t.Setenv("AGENTHOST_FASTCAS_CLIENT_SECRET", "secret")
 	t.Setenv("AGENTHOST_FASTCAS_ALLOW_LOOPBACK_HTTP", "true")
 	t.Setenv("AGENTHOST_FASTCAS_REDIRECT_URI", "")
+	t.Setenv("AGENTHOST_FASTCAS_ALIAS_REDIRECT_URI", "")
 	t.Setenv("AGENTHOST_FASTRESEARCH_CLIENT_ID", "")
 	return f
 }

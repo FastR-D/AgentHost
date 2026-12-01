@@ -20,20 +20,21 @@ import (
 
 // Registry tracks the local node and every remote node that has connected.
 type Registry struct {
-	mu       sync.Mutex
-	local    *Local // nil when the web server must not run tasks itself
-	remotes  map[string]*Remote
-	known    map[string]Info // remote nodes seen before, persisted
-	path     string
-	token    string
-	onChange func()
-	conns    sync.WaitGroup // connection handlers still running
-	closed   bool
+	mu           sync.Mutex
+	local        *Local // nil when the web server must not run tasks itself
+	remotes      map[string]*Remote
+	known        map[string]Info // remote nodes seen before, persisted
+	path         string
+	token        string
+	legacyTokens []string
+	onChange     func()
+	conns        sync.WaitGroup // connection handlers still running
+	closed       bool
 }
 
 // NewRegistry creates a registry. local may be nil. Known nodes are kept in dataDir/nodes.json.
-func NewRegistry(local *Local, dataDir, token string) *Registry {
-	g := &Registry{local: local, remotes: map[string]*Remote{}, known: map[string]Info{}, token: token,
+func NewRegistry(local *Local, dataDir, token string, legacyTokens ...string) *Registry {
+	g := &Registry{local: local, remotes: map[string]*Remote{}, known: map[string]Info{}, token: token, legacyTokens: legacyTokens,
 		path: filepath.Join(dataDir, "nodes.json")}
 	if b, err := os.ReadFile(g.path); err == nil {
 		var list []Info
@@ -197,7 +198,11 @@ func (g *Registry) HandleConnect(w http.ResponseWriter, r *http.Request) {
 	g.mu.Unlock()
 	defer g.conns.Done()
 	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if g.token == "" || subtle.ConstantTimeCompare([]byte(tok), []byte(g.token)) != 1 {
+	valid := subtle.ConstantTimeCompare([]byte(tok), []byte(g.token))
+	for _, legacyToken := range g.legacyTokens {
+		valid |= subtle.ConstantTimeCompare([]byte(tok), []byte(legacyToken))
+	}
+	if tok == "" || valid != 1 {
 		time.Sleep(500 * time.Millisecond)
 		http.Error(w, "节点令牌无效", http.StatusUnauthorized)
 		return

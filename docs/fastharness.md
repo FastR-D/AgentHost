@@ -18,6 +18,8 @@ FastPPT/Write 使用 workspace profiles，FastFigure 使用 review profiles。�
 
 在 FastCAS 注册保密客户端 `agenthost`，允许授权码与 `openid profile`，回调设为 `https://agenthost.fastrd.io/api/auth/fastcas/callback`。AgentHost 使用同一个客户端发送统计，并通过 `AGENTHOST_FASTCAS_REDIRECT_URI` 启用浏览器登录。FastCAS 管理员与持有现有访问密钥的运维人员均可进入控制台。FastCAS 会话以中央访问令牌有效期为限，最长一小时，服务重启后需要重新登录。
 
+`labs.fastrd.io` 和 `agenthost.fastrd.io` 使用同一个 AgentHost 进程与节点注册表。别名通过 `AGENTHOST_FASTCAS_ALIAS_REDIRECT_URI` 使用 `https://labs.fastrd.io/api/auth/fastcas/callback`，两个浏览器入口各自建立会话。旧实例的控制台密钥和节点密钥分别通过 `AGENTHOST_LEGACY_TOKEN`、`AGENTHOST_LEGACY_NODE_TOKEN` 接入同一服务。
+
 使用 FastCAS 登录后，AgentHost 记录成功登录次数（`logins`）、前台活动时长（`active_seconds`）和成功发起的运行数（`ai_runs`）。事件按 CAS `sub` 归属，在 FastCAS 按日聚合。密钥登录没有个人 CAS 身份。
 
 云端 profile 的 `subjects` 使用 `issuer|sub`，例如 `https://cas.fastrd.io|<用户 sub>`；本站 `ADMIN_SUBJECT` 仍仅填写原始 sub。这样切换 issuer 不会复用另一身份源的历史工作区。

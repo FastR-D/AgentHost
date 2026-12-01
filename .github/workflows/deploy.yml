@@ -59,6 +59,7 @@ jobs:
         AGENTHOST_FASTCAS_ISSUER=https://cas.fastrd.io
         AGENTHOST_FASTCAS_CLIENT_ID=agenthost
         AGENTHOST_FASTCAS_REDIRECT_URI=https://agenthost.fastrd.io/api/auth/fastcas/callback
+        AGENTHOST_FASTCAS_ALIAS_REDIRECT_URI=https://labs.fastrd.io/api/auth/fastcas/callback
     secrets:
       SSH_HOST: ${{ secrets.AGENTHOST_DEPLOY_SSH_HOST }}
       SSH_PORT: ${{ secrets.AGENTHOST_DEPLOY_SSH_PORT }}

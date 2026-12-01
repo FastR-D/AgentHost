@@ -71,15 +71,21 @@ def _build():
     print("==> build done")
 
 
+def _require_standalone(c):
+    if c.run("test -L /home/dev/ci-releases/agenthost/current", hide=True, warn=True).ok:
+        raise SystemExit("AgentHost on this host is managed by FastDeploy. Use the GitHub deployment workflow.")
+
+
 # ── tasks ─────────────────────────────────────────────────────────────────────
 
 @task(default=True)
 def deploy(c, host=None, skip_build=False):
     """Build locally then upload binary and restart the server."""
+    c = _conn(host)
+    _require_standalone(c)
     if not skip_build:
         _build()
 
-    c = _conn(host)
     print(f"==> deploying to {host or DEFAULT_HOST}  dir={REMOTE_DIR}")
 
     # ensure dir exists
@@ -132,6 +138,7 @@ def deploy(c, host=None, skip_build=False):
 def stop(c, host=None):
     """Stop the running AgentHost process."""
     c = _conn(host)
+    _require_standalone(c)
     c.run("pkill -x agenthost || true", warn=True)
     c.run(f"rm -f {REMOTE_DIR}/agenthost.pid", hide=True, warn=True)
     print("stopped")

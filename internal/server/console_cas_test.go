@@ -10,12 +10,32 @@ import (
 )
 
 func TestConsoleFastCASAndKeyLogin(t *testing.T) {
+	for _, alias := range []bool{false, true} {
+		name := "primary"
+		if alias {
+			name = "alias"
+		}
+		t.Run(name, func(t *testing.T) { testConsoleFastCASAndKeyLogin(t, alias) })
+	}
+}
+
+func testConsoleFastCASAndKeyLogin(t *testing.T, alias bool) {
+	t.Helper()
 	f := newWorkspaceIssuer(t)
 	t.Setenv("AGENTHOST_FASTCAS_REDIRECT_URI", f.server.URL+consoleCallback)
+	base := f.server.URL
+	if alias {
+		base = strings.Replace(base, "127.0.0.1", "localhost", 1)
+		t.Setenv("AGENTHOST_FASTCAS_ALIAS_REDIRECT_URI", base+consoleCallback)
+		f.mu.Lock()
+		f.loginRedirect = base + consoleCallback
+		f.mu.Unlock()
+	}
+	t.Setenv("AGENTHOST_LEGACY_TOKEN", "legacy-key")
 	h := New(nil, "existing-key", nil, map[string]any{"name": "console"})
 	request := func(method, path, body string, cookie *http.Cookie) *httptest.ResponseRecorder {
 		t.Helper()
-		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r := httptest.NewRequest(method, base+path, strings.NewReader(body))
 		if cookie != nil {
 			r.AddCookie(cookie)
 		}
@@ -27,7 +47,7 @@ func TestConsoleFastCASAndKeyLogin(t *testing.T) {
 		t.Helper()
 		w := request("GET", "/api/auth/fastcas/login?returnTo="+url.QueryEscape("/#/runs"), "", nil)
 		location, err := url.Parse(w.Header().Get("Location"))
-		if err != nil || w.Code != 302 || location.Path != "/authorize" || location.Query().Get("code_challenge_method") != "S256" {
+		if err != nil || w.Code != 302 || location.Path != "/authorize" || location.Query().Get("code_challenge_method") != "S256" || location.Query().Get("redirect_uri") != base+consoleCallback {
 			t.Fatalf("login did not start: %d %s", w.Code, w.Header().Get("Location"))
 		}
 		f.mu.Lock()
@@ -96,5 +116,8 @@ func TestConsoleFastCASAndKeyLogin(t *testing.T) {
 	}
 	if keyCookie == nil || request("GET", "/api/info", "", keyCookie).Code != 200 {
 		t.Fatal("key session lost console access")
+	}
+	if w := request("POST", "/api/auth", `{"token":"legacy-key"}`, nil); w.Code != 200 {
+		t.Fatalf("legacy key login failed: %d", w.Code)
 	}
 }

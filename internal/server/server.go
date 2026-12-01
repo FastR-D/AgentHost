@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -24,6 +25,7 @@ const cookieName = "agenthost_token"
 type Server struct {
 	eng          *engine.Engine
 	token        string // empty: authentication disabled
+	legacyToken  string
 	static       fs.FS
 	info         map[string]any
 	workspaceCAS *workspaceCAS
@@ -35,7 +37,7 @@ func New(eng *engine.Engine, token string, static fs.FS, info map[string]any) ht
 }
 
 func NewWithHarness(eng *engine.Engine, token string, static fs.FS, info map[string]any, harness HarnessGateway) http.Handler {
-	s := &Server{eng: eng, token: token, static: static, info: info, workspaceCAS: workspaceCASFromEnv()}
+	s := &Server{eng: eng, token: token, legacyToken: strings.TrimSpace(os.Getenv("AGENTHOST_LEGACY_TOKEN")), static: static, info: info, workspaceCAS: workspaceCASFromEnv()}
 	s.console = newConsoleCAS(s.workspaceCAS)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/integrations/fastresearch/workspace", s.workspaceActivity)
@@ -101,6 +103,15 @@ func (s *Server) authed(r *http.Request) bool {
 	return ok
 }
 
+func (s *Server) validKey(candidate string) bool {
+	if candidate == "" {
+		return false
+	}
+	primary := subtle.ConstantTimeCompare([]byte(candidate), []byte(s.token))
+	legacy := subtle.ConstantTimeCompare([]byte(candidate), []byte(s.legacyToken))
+	return (primary | legacy) == 1
+}
+
 func (s *Server) consoleIdentity(r *http.Request) (string, bool) {
 	cand := ""
 	if c, err := r.Cookie(cookieName); err == nil {
@@ -108,9 +119,9 @@ func (s *Server) consoleIdentity(r *http.Request) (string, bool) {
 	}
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
 		cand = strings.TrimPrefix(h, "Bearer ")
-		return "", s.token == "" || subtle.ConstantTimeCompare([]byte(cand), []byte(s.token)) == 1
+		return "", s.token == "" || s.validKey(cand)
 	}
-	if cand != "" && subtle.ConstantTimeCompare([]byte(cand), []byte(s.token)) == 1 {
+	if s.validKey(cand) {
 		return "", true
 	}
 	subject := s.console.subject(r)
@@ -120,7 +131,7 @@ func (s *Server) consoleIdentity(r *http.Request) (string, bool) {
 func (s *Server) setCookie(w http.ResponseWriter, r *http.Request, value string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
 		Name: cookieName, Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
-		Secure: r.TLS != nil || (s.console != nil && s.console.callback.Scheme == "https"), MaxAge: maxAge,
+		Secure: r.TLS != nil || (s.console != nil && s.console.secure), MaxAge: maxAge,
 	})
 }
 
@@ -129,9 +140,9 @@ func (s *Server) setCookie(w http.ResponseWriter, r *http.Request, value string,
 func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	// One-click login links: /?token=...
 	if tok := r.URL.Query().Get("token"); tok != "" && s.token != "" {
-		if subtle.ConstantTimeCompare([]byte(tok), []byte(s.token)) == 1 {
+		if s.validKey(tok) {
 			s.console.clearSession(w, r)
-			s.setCookie(w, r, tok, 60*60*24*30)
+			s.setCookie(w, r, s.token, 60*60*24*30)
 		}
 		q := r.URL.Query()
 		q.Del("token")
@@ -234,16 +245,17 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	login, fastcasEnabled := s.console.loginForHost(r.Host)
 	if r.URL.Path != "/api/auth" && r.URL.Path != "/api/auth/" {
-		if r.Method != http.MethodGet || s.console == nil {
+		if r.Method != http.MethodGet || !fastcasEnabled {
 			http.NotFound(w, r)
 			return
 		}
 		switch r.URL.Path {
 		case "/api/auth/fastcas/login":
-			s.console.login(w, r)
+			s.console.login(w, r, login)
 		case consoleCallback:
-			s.finishCASLogin(w, r)
+			s.finishCASLogin(w, r, login)
 		default:
 			http.NotFound(w, r)
 		}
@@ -259,7 +271,7 @@ func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		subject, ok := s.consoleIdentity(r)
-		writeJSON(w, 200, map[string]bool{"required": s.token != "", "authenticated": ok, "fastcasEnabled": s.console != nil, "fastcasAuthenticated": subject != ""})
+		writeJSON(w, 200, map[string]bool{"required": s.token != "", "authenticated": ok, "fastcasEnabled": fastcasEnabled, "fastcasAuthenticated": subject != ""})
 	case http.MethodPost:
 		var body struct {
 			Token string `json:"token"`
@@ -268,7 +280,7 @@ func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		if s.token != "" && subtle.ConstantTimeCompare([]byte(strings.TrimSpace(body.Token)), []byte(s.token)) != 1 {
+		if s.token != "" && !s.validKey(strings.TrimSpace(body.Token)) {
 			time.Sleep(500 * time.Millisecond)
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "访问令牌不正确"})
 			return
