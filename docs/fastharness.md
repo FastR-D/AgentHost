@@ -22,4 +22,4 @@ FastPPT/Write 使用 workspace profiles，FastFigure 使用 review profiles。�
 
 Runtime 云端执行必须配置固定摘要的 `FASTHARNESS_RUNNER_IMAGE`。缺少隔离配置时返回 `ISOLATION_UNAVAILABLE`，网关保留该错误，不降级到共享主机 CLI。profile env 只允许对应提供商的 API key 和 HTTPS base URL，密钥由容器外模型代理持有。
 
-生产发布使用 `v*-deploy.*` 标签，验证前端和 Go 后由固定版本 FastDeploy 部署同一次构建产物，失败恢复原版本及配置。生产云端网关默认关闭本机执行，仅通过独立 Runtime 运行产品任务。CI 不再执行旧 Fabric 部署脚本，也不输出管理员或节点令牌。
+生产发布使用 `v*-deploy.*` 标签，验证前端和 Go 后由固定版本 FastDeploy 部署同一次构建产物。GitHub Actions 使用 `AGENTHOST_DEPLOY_SSH_*` 连接本机 SSH 配置中的 `fastrd-agenthost`，AgentHost 与 Runtime 分别监听 `127.0.0.1:8081` 和 `127.0.0.1:4781`。产品继续通过 `https://agenthost.fastrd.io/api/harness/v1` 调用。生产云端网关默认关闭本机执行，仅通过独立 Runtime 运行产品任务。可在 FastResearch 管理后台查看当前发布与历史，或从默认分支手动执行回滚 workflow，提供当前 release ID。
