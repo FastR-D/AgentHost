@@ -27,6 +27,7 @@ type Server struct {
 	static       fs.FS
 	info         map[string]any
 	workspaceCAS *workspaceCAS
+	console      *consoleCAS
 }
 
 func New(eng *engine.Engine, token string, static fs.FS, info map[string]any) http.Handler {
@@ -35,6 +36,7 @@ func New(eng *engine.Engine, token string, static fs.FS, info map[string]any) ht
 
 func NewWithHarness(eng *engine.Engine, token string, static fs.FS, info map[string]any, harness HarnessGateway) http.Handler {
 	s := &Server{eng: eng, token: token, static: static, info: info, workspaceCAS: workspaceCASFromEnv()}
+	s.console = newConsoleCAS(s.workspaceCAS)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/integrations/fastresearch/workspace", s.workspaceActivity)
 	mux.Handle("/api/harness/v1/", s.harnessProxy(harness))
@@ -95,23 +97,30 @@ func readJSON(r *http.Request, v any) error {
 }
 
 func (s *Server) authed(r *http.Request) bool {
-	if s.token == "" {
-		return true
-	}
+	_, ok := s.consoleIdentity(r)
+	return ok
+}
+
+func (s *Server) consoleIdentity(r *http.Request) (string, bool) {
 	cand := ""
 	if c, err := r.Cookie(cookieName); err == nil {
 		cand = c.Value
 	}
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
 		cand = strings.TrimPrefix(h, "Bearer ")
+		return "", s.token == "" || subtle.ConstantTimeCompare([]byte(cand), []byte(s.token)) == 1
 	}
-	return subtle.ConstantTimeCompare([]byte(cand), []byte(s.token)) == 1
+	if cand != "" && subtle.ConstantTimeCompare([]byte(cand), []byte(s.token)) == 1 {
+		return "", true
+	}
+	subject := s.console.subject(r)
+	return subject, subject != "" || s.token == ""
 }
 
 func (s *Server) setCookie(w http.ResponseWriter, r *http.Request, value string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
 		Name: cookieName, Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
-		Secure: r.TLS != nil, MaxAge: maxAge,
+		Secure: r.TLS != nil || (s.console != nil && s.console.callback.Scheme == "https"), MaxAge: maxAge,
 	})
 }
 
@@ -121,6 +130,7 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	// One-click login links: /?token=...
 	if tok := r.URL.Query().Get("token"); tok != "" && s.token != "" {
 		if subtle.ConstantTimeCompare([]byte(tok), []byte(s.token)) == 1 {
+			s.console.clearSession(w, r)
 			s.setCookie(w, r, tok, 60*60*24*30)
 		}
 		q := r.URL.Query()
@@ -175,7 +185,8 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.eng.Config().Nodes.HandleConnect(w, r) // authenticated with the node token
 		return
 	}
-	if !s.authed(r) {
+	subject, authorized := s.consoleIdentity(r)
+	if !authorized {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未登录或访问令牌无效"})
 		return
 	}
@@ -194,13 +205,15 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 	case parts[0] == "info" && m == http.MethodGet:
 		writeJSON(w, 200, s.info)
 	case parts[0] == "events" && m == http.MethodGet:
-		s.handleEvents(w, r)
+		s.handleEvents(w, r, subject)
+	case parts[0] == "telemetry" && len(parts) == 1 && m == http.MethodPost:
+		err = s.foregroundActivity(w, r, subject)
 	case parts[0] == "sessions":
-		err = s.routeSessions(w, r, parts[1:])
+		err = s.routeSessions(w, r, parts[1:], subject)
 	case parts[0] == "tasks" && len(parts) == 1 && m == http.MethodPost:
-		err = s.createTask(w, r)
+		err = s.createTask(w, r, subject)
 	case parts[0] == "runs":
-		err = s.routeRuns(w, r, parts[1:])
+		err = s.routeRuns(w, r, parts[1:], subject)
 	case parts[0] == "tasklib":
 		err = s.routeTaskLib(w, r, parts[1:])
 	case parts[0] == "fs" && m == http.MethodGet:
@@ -220,9 +233,33 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Path != "/api/auth" && r.URL.Path != "/api/auth/" {
+		if r.Method != http.MethodGet || s.console == nil {
+			http.NotFound(w, r)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/auth/fastcas/login":
+			s.console.login(w, r)
+		case consoleCallback:
+			s.finishCASLogin(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+		return
+	}
+	if (r.Method == http.MethodPost || r.Method == http.MethodDelete) && r.Header.Get("Origin") != "" {
+		u, err := url.Parse(r.Header.Get("Origin"))
+		if err != nil || u.Host != r.Host {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross-origin request rejected"})
+			return
+		}
+	}
 	switch r.Method {
 	case http.MethodGet:
-		writeJSON(w, 200, map[string]bool{"required": s.token != "", "authenticated": s.authed(r)})
+		subject, ok := s.consoleIdentity(r)
+		writeJSON(w, 200, map[string]bool{"required": s.token != "", "authenticated": ok, "fastcasEnabled": s.console != nil, "fastcasAuthenticated": subject != ""})
 	case http.MethodPost:
 		var body struct {
 			Token string `json:"token"`
@@ -236,9 +273,11 @@ func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "访问令牌不正确"})
 			return
 		}
+		s.console.clearSession(w, r)
 		s.setCookie(w, r, s.token, 60*60*24*30)
 		writeJSON(w, 200, map[string]bool{"authenticated": true})
 	case http.MethodDelete:
+		s.console.clearSession(w, r)
 		s.setCookie(w, r, "", -1)
 		writeJSON(w, 200, map[string]bool{"authenticated": false})
 	default:
@@ -246,7 +285,7 @@ func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, subject string) {
 	fl, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
@@ -268,6 +307,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-ping.C:
+			if subject != "" && s.console.subject(r) == "" {
+				return
+			}
 			_, _ = io.WriteString(w, ": ping\n\n")
 			fl.Flush()
 		case b, ok := <-sub.C:
@@ -324,7 +366,7 @@ func writeEvent(w io.Writer, b []byte) {
 
 // ---------------------------------------------------------------- sessions
 
-func (s *Server) routeSessions(w http.ResponseWriter, r *http.Request, parts []string) error {
+func (s *Server) routeSessions(w http.ResponseWriter, r *http.Request, parts []string, subject string) error {
 	m := r.Method
 	switch {
 	case len(parts) == 0 && m == http.MethodGet:
@@ -378,6 +420,7 @@ func (s *Server) routeSessions(w http.ResponseWriter, r *http.Request, parts []s
 		if err != nil {
 			return err
 		}
+		s.console.record(subject, "tasks", "ai_runs", 1)
 		writeJSON(w, 201, b)
 	case len(parts) == 2 && parts[1] == "git" && m == http.MethodGet:
 		g, err := s.eng.GitStatus(parts[0])
@@ -396,6 +439,7 @@ func (s *Server) routeSessions(w http.ResponseWriter, r *http.Request, parts []s
 		if err != nil {
 			return err
 		}
+		s.console.record(subject, "tasks", "ai_runs", 1)
 		writeJSON(w, 201, b)
 	default:
 		return &httpError{http.StatusNotFound, "unknown endpoint"}
@@ -404,7 +448,7 @@ func (s *Server) routeSessions(w http.ResponseWriter, r *http.Request, parts []s
 }
 
 // createTask creates a session when needed and starts a run in it.
-func (s *Server) createTask(w http.ResponseWriter, r *http.Request) error {
+func (s *Server) createTask(w http.ResponseWriter, r *http.Request, subject string) error {
 	var body struct {
 		SessionID string `json:"sessionId"`
 		Title     string `json:"title"`
@@ -450,13 +494,14 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) error {
 		}
 		return err
 	}
+	s.console.record(subject, "tasks", "ai_runs", 1)
 	writeJSON(w, 201, b)
 	return nil
 }
 
 // ---------------------------------------------------------------- runs
 
-func (s *Server) routeRuns(w http.ResponseWriter, r *http.Request, parts []string) error {
+func (s *Server) routeRuns(w http.ResponseWriter, r *http.Request, parts []string, subject string) error {
 	m := r.Method
 	switch {
 	case len(parts) == 0 && m == http.MethodGet:
@@ -529,6 +574,7 @@ func (s *Server) routeRuns(w http.ResponseWriter, r *http.Request, parts []strin
 			if err != nil {
 				return err
 			}
+			s.console.record(subject, "tasks", "ai_runs", 1)
 			writeJSON(w, 201, b)
 			return nil
 		default:

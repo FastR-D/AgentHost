@@ -54,9 +54,10 @@ export interface LaunchResult {
 }
 
 export const api = {
-  auth: () => req<{ required: boolean; authenticated: boolean }>("GET", "/auth"),
+  auth: () => req<{ required: boolean; authenticated: boolean; fastcasEnabled: boolean; fastcasAuthenticated: boolean }>("GET", "/auth"),
   login: (token: string) => req<{ authenticated: boolean }>("POST", "/auth", { token }),
   logout: () => req("DELETE", "/auth"),
+  reportActivity: (seconds: number) => req<void>("POST", "/telemetry", { seconds }),
   info: () => req<Info>("GET", "/info"),
 
   sessions: () => req<Session[]>("GET", "/sessions"),

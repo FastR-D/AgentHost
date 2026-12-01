@@ -26,20 +26,21 @@ type workspaceCAS struct {
 	introspection                              string
 }
 
-func workspaceCASFromEnv() *workspaceCAS {
-	setting := func(name string) string {
-		if v, ok := os.LookupEnv("AGENTHOST_" + name); ok {
-			return strings.TrimSpace(v)
-		}
-		return strings.TrimSpace(os.Getenv(name))
+func fastCASSetting(name string) string {
+	if v, ok := os.LookupEnv("AGENTHOST_" + name); ok {
+		return strings.TrimSpace(v)
 	}
-	issuer, clientID, secret := setting("FASTCAS_ISSUER"), setting("FASTCAS_CLIENT_ID"), setting("FASTCAS_CLIENT_SECRET")
+	return strings.TrimSpace(os.Getenv(name))
+}
+
+func workspaceCASFromEnv() *workspaceCAS {
+	issuer, clientID, secret := fastCASSetting("FASTCAS_ISSUER"), fastCASSetting("FASTCAS_CLIENT_ID"), fastCASSetting("FASTCAS_CLIENT_SECRET")
 	u, err := url.Parse(issuer)
 	if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || clientID == "" || secret == "" {
 		return nil
 	}
 	loopback := u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1"
-	if u.Scheme != "https" && !(u.Scheme == "http" && loopback && setting("FASTCAS_ALLOW_LOOPBACK_HTTP") == "true") {
+	if u.Scheme != "https" && !(u.Scheme == "http" && loopback && fastCASSetting("FASTCAS_ALLOW_LOOPBACK_HTTP") == "true") {
 		return nil
 	}
 	researchClientID := strings.TrimSpace(os.Getenv("AGENTHOST_FASTRESEARCH_CLIENT_ID"))
@@ -49,6 +50,11 @@ func workspaceCASFromEnv() *workspaceCAS {
 	return &workspaceCAS{issuer: issuer, clientID: clientID, secret: secret, researchClientID: researchClientID,
 		http: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
+}
+
+func (c *workspaceCAS) ownsEndpoint(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.User == nil && u.Fragment == "" && u.Scheme+"://"+u.Host == c.issuer
 }
 
 func (c *workspaceCAS) discovery(ctx context.Context) (*oidc.Provider, string, error) {
@@ -69,8 +75,7 @@ func (c *workspaceCAS) discovery(ctx context.Context) (*oidc.Provider, string, e
 		return nil, "", err
 	}
 	for _, raw := range []string{metadata.JWKS, metadata.Introspection} {
-		u, err := url.Parse(raw)
-		if err != nil || u.User != nil || u.Fragment != "" || u.Scheme+"://"+u.Host != c.issuer {
+		if !c.ownsEndpoint(raw) {
 			return nil, "", errors.New("FastCAS endpoint does not belong to issuer")
 		}
 	}

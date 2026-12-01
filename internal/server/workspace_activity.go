@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"strings"
 	"time"
-
-	"agenthost/internal/engine"
 )
 
 type workspaceMetric struct {
@@ -17,12 +15,10 @@ type workspaceMetric struct {
 }
 
 type workspaceItem struct {
-	ID          string `json:"id"`
-	Kind        string `json:"kind"`
-	Title       string `json:"title"`
-	Description string `json:"description,omitempty"`
-	Path        string `json:"path"`
-	OccurredAt  string `json:"occurredAt,omitempty"`
+	ID    string `json:"id"`
+	Kind  string `json:"kind"`
+	Title string `json:"title"`
+	Path  string `json:"path"`
 }
 
 type workspaceActivity struct {
@@ -63,60 +59,27 @@ func (s *Server) workspaceActivity(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, &httpError{http.StatusServiceUnavailable, "workspace state unavailable"})
 		return
 	}
-	// AgentHost's console state is installation-wide, not partitioned by CAS
-	// subject. Only the authorized FastResearch service may read this summary.
-	var sessions []engine.SessionInfo
-	if err := json.Unmarshal(s.eng.ListSessions(), &sessions); err != nil {
-		writeErr(w, &httpError{http.StatusInternalServerError, "workspace state unavailable"})
-		return
-	}
+	// Installation-wide counts and fixed console links are safe to show in Research.
 	result := workspaceActivity{
 		SchemaVersion: "fastresearch.workspace.v1", AppID: "agenthost", AccountState: "active",
-		UpdatedAt: time.Now().UTC().Format(time.RFC3339), Items: []workspaceItem{},
-	}
-	// ListSessions returns a locked snapshot ordered by most recent update.
-	for _, session := range sessions {
-		if len(result.Items) == 6 {
-			break
-		}
-		result.Items = append(result.Items, workspaceItem{
-			ID: "session:" + session.ID, Kind: "session", Title: workspaceTitle(session.Title, "会话"),
-			Path: "/", OccurredAt: session.UpdatedAt.UTC().Format(time.RFC3339),
-		})
+		UpdatedAt: time.Now().UTC().Format(time.RFC3339),
+		Items: []workspaceItem{
+			{ID: "new-task", Kind: "shortcut", Title: "新建任务", Path: "/#/"},
+			{ID: "runs", Kind: "shortcut", Title: "运行记录", Path: "/#/runs"},
+			{ID: "tasks", Kind: "shortcut", Title: "任务库", Path: "/#/tasks"},
+			{ID: "servers", Kind: "shortcut", Title: "执行服务器", Path: "/#/servers"},
+		},
 	}
 	online := 0
 	for _, node := range s.eng.Config().Nodes.List() {
-		if !node.Online {
-			continue
+		if node.Online {
+			online++
 		}
-		online++
-		if len(result.Items) == 6 {
-			continue
-		}
-		item := workspaceItem{ID: "node:" + node.ID, Kind: "node", Title: workspaceTitle(node.Name, "节点"), Description: "节点在线", Path: "/"}
-		if !node.ConnectedAt.IsZero() {
-			item.OccurredAt = node.ConnectedAt.UTC().Format(time.RFC3339)
-		}
-		result.Items = append(result.Items, item)
 	}
 	result.Metrics = []workspaceMetric{
 		{ID: "nodes", Label: "在线节点", Value: online},
-		{ID: "sessions", Label: "会话", Value: len(sessions)},
+		{ID: "sessions", Label: "会话", Value: s.eng.SessionCount()},
 		{ID: "runs", Label: "活跃任务", Value: s.eng.RunStats("").Active},
 	}
 	writeJSON(w, http.StatusOK, result)
-}
-
-func workspaceTitle(title, fallback string) string {
-	title = strings.TrimSpace(title)
-	if title == "" {
-		return fallback
-	}
-	// Protocol limits titles to 1000 bytes; 250 Unicode code points fit even
-	// when each character uses four UTF-8 bytes.
-	runes := []rune(title)
-	if len(runes) > 250 {
-		title = string(runes[:250])
-	}
-	return title
 }

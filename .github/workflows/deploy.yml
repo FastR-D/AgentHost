@@ -56,6 +56,9 @@ jobs:
         AGENTHOST_WORKSPACE=/home/dev/agenthost-shared/workspace
         AGENTHOST_LOCAL_NODE=off
         AGENTHOST_HARNESS_URL=http://127.0.0.1:4781
+        AGENTHOST_FASTCAS_ISSUER=https://cas.fastrd.io
+        AGENTHOST_FASTCAS_CLIENT_ID=agenthost
+        AGENTHOST_FASTCAS_REDIRECT_URI=https://agenthost.fastrd.io/api/auth/fastcas/callback
     secrets:
       SSH_HOST: ${{ secrets.AGENTHOST_DEPLOY_SSH_HOST }}
       SSH_PORT: ${{ secrets.AGENTHOST_DEPLOY_SSH_PORT }}

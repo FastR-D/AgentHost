@@ -498,6 +498,12 @@ func (e *Engine) sessionInfo(s *Session) *SessionInfo {
 	return info
 }
 
+func (e *Engine) SessionCount() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.sessions)
+}
+
 func (e *Engine) ListSessions() json.RawMessage {
 	e.mu.Lock()
 	defer e.mu.Unlock()

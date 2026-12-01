@@ -22,7 +22,7 @@
 #   AGENTHOST_WORKSPACE      default task working directory (default ./workspace)
 #   AGENTHOST_LOCAL_NODE=off web server does not run tasks itself
 #   AGENTHOST_HUB / AGENTHOST_NODE_NAME   node role settings
-#   GO_VERSION / NODE_MAJOR  toolchain versions             (default 1.22.10 / 20)
+#   GO_VERSION / NODE_MAJOR  toolchain versions             (default 1.26.8 / 20)
 #   AGENTHOST_SKIP_INSTALL=1 never try to install anything
 set -euo pipefail
 
@@ -130,7 +130,7 @@ _prepare_env() {
 }
 _prepare_env
 
-GO_VERSION="${GO_VERSION:-1.22.10}"
+GO_VERSION="${GO_VERSION:-1.26.8}"
 NODE_MAJOR="${NODE_MAJOR:-20}"
 TOOLS="$ROOT/.tools"
 mkdir -p "$TOOLS"
@@ -194,10 +194,10 @@ version_ge() {
 ensure_go() {
   if have go; then
     local v; v="$(go env GOVERSION 2>/dev/null | sed 's/^go//')"
-    if version_ge "${v:-0}" "1.21"; then return; fi
-    warn "Go $v is too old (need >= 1.21)"
+    if version_ge "${v:-0}" "1.26"; then return; fi
+    warn "Go $v is too old (need >= 1.26)"
   fi
-  [[ "${AGENTHOST_SKIP_INSTALL:-}" == 1 ]] && die "Go >= 1.21 is required"
+  [[ "${AGENTHOST_SKIP_INSTALL:-}" == 1 ]] && die "Go >= 1.26 is required"
   log "installing Go $GO_VERSION into $TOOLS/go"
   local tgz="$TOOLS/go.tgz"
   fetch "https://go.dev/dl/go${GO_VERSION}.$(os)-$(arch).tar.gz" "$tgz"

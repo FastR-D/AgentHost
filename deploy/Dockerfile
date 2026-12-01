@@ -13,7 +13,7 @@ RUN npm run build
 # ── Stage 2: build the Go binary ─────────────────────────────────────────────
 # Build on the build host's native arch (BUILDPLATFORM) and cross-compile via
 # GOOS/GOARCH — far faster than running `go build` under QEMU emulation.
-FROM --platform=$BUILDPLATFORM golang:1.22-bookworm AS go-builder
+FROM --platform=$BUILDPLATFORM golang:1.26.8-bookworm AS go-builder
 
 ARG TARGETOS=linux
 ARG TARGETARCH

@@ -8,11 +8,17 @@ FastPPT/Write 使用 workspace profiles，FastFigure 使用 review profiles。�
 
 ## FastResearch 工作区动态
 
-`POST /api/integrations/fastresearch/workspace` 接收 `{"subject":"CAS 用户 sub"}`，返回 `fastresearch.workspace.v1` 摘要：在线节点数、会话数、活跃任务数，以及最多 6 条近期会话／在线节点。AgentHost 当前没有按 CAS 用户划分控制台状态，因此这些数据是整个实例的摘要；`subject` 仅用于协议兼容，不作为本地账号映射。响应不包含任务正文、日志、工作目录或凭据。
+`POST /api/integrations/fastresearch/workspace` 接收 `{"subject":"CAS 用户 sub"}`，返回 `fastresearch.workspace.v1` 摘要，包含整个实例的在线节点数、会话数、活跃任务数，以及新建任务、运行记录、任务库和执行服务器的快捷入口。`subject` 用于协议兼容。响应仅提供计数和固定入口。
 
 在 **AgentHost 进程**配置 `AGENTHOST_FASTCAS_ISSUER`、`AGENTHOST_FASTCAS_CLIENT_ID` 和 `AGENTHOST_FASTCAS_CLIENT_SECRET`。未设置带前缀的变量时，分别读取共享的 `FASTCAS_ISSUER`、`FASTCAS_CLIENT_ID`、`FASTCAS_CLIENT_SECRET`。Issuer 必须是无路径的 HTTPS origin；本机开发可显式设置 `AGENTHOST_FASTCAS_ALLOW_LOOPBACK_HTTP=true` 允许 loopback HTTP。
 
 调用方必须提供 FastCAS 签发的 RS256 access token：`service=true`、`client_id=fastresearch`（可由 `AGENTHOST_FASTRESEARCH_CLIENT_ID` 替换）、`aud` 包含 AgentHost 配置的 FastCAS client ID，且 scope 包含 `workspace:read`。Go 服务通过 issuer discovery 获取 JWKS 并校验签名、有效期和身份，再使用 AgentHost 的 client secret 做每次请求的实时 introspection。控制台管理 token 和 cookie 不能授权此接口。缺少或无效的本地 FastCAS 配置返回 503；无效、已撤销或无法验证的令牌返回 401。
+
+## 控制台登录与统计
+
+在 FastCAS 注册保密客户端 `agenthost`，允许授权码与 `openid profile`，回调设为 `https://agenthost.fastrd.io/api/auth/fastcas/callback`。AgentHost 使用同一个客户端发送统计，并通过 `AGENTHOST_FASTCAS_REDIRECT_URI` 启用浏览器登录。FastCAS 管理员与持有现有访问密钥的运维人员均可进入控制台。FastCAS 会话以中央访问令牌有效期为限，最长一小时，服务重启后需要重新登录。
+
+使用 FastCAS 登录后，AgentHost 记录成功登录次数（`logins`）、前台活动时长（`active_seconds`）和成功发起的运行数（`ai_runs`）。事件按 CAS `sub` 归属，在 FastCAS 按日聚合。密钥登录没有个人 CAS 身份。
 
 云端 profile 的 `subjects` 使用 `issuer|sub`，例如 `https://cas.fastrd.io|<用户 sub>`；本站 `ADMIN_SUBJECT` 仍仅填写原始 sub。这样切换 issuer 不会复用另一身份源的历史工作区。
 

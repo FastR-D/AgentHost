@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import clsx from "clsx";
-import { ChevronDown, KeyRound, Loader2, Menu, Plus } from "lucide-react";
+import { ChevronDown, KeyRound, Loader2, LogIn, Menu, Plus } from "lucide-react";
 import { api, setUnauthorizedHandler } from "./api";
 import { useStore, connect, disconnect, nodeName, parseHash, resync, useCurrentNode, type Route } from "./store";
 import { Sidebar } from "./components/Sidebar";
@@ -25,10 +25,23 @@ function useRoute(): Route {
   return route;
 }
 
-function Login({ onDone }: { onDone: () => void }) {
+const fastcasErrors: Record<string, string> = {
+  failed: "FastCAS 登录失败，请重试。",
+  forbidden: "此控制台需要 FastCAS 管理员权限，也可使用访问密钥登录。",
+  unavailable: "FastCAS 暂时无法使用，请稍后重试。",
+};
+
+function Login({ onDone, fastcas }: { onDone: () => void; fastcas: boolean }) {
   const [token, setToken] = useState("");
-  const [err, setErr] = useState("");
+  const [err, setErr] = useState(() => fastcasErrors[new URLSearchParams(location.search).get("fastcas") ?? ""] ?? "");
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const url = new URL(location.href);
+    if (url.searchParams.has("fastcas")) {
+      url.searchParams.delete("fastcas");
+      history.replaceState(null, "", url);
+    }
+  }, []);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -47,31 +60,58 @@ function Login({ onDone }: { onDone: () => void }) {
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent font-bold text-bg">A</div>
           <div>
             <div className="font-semibold">AgentHost</div>
-            <div className="text-[12px] text-faint">输入访问令牌登录</div>
+            <div className="text-[12px] text-faint">登录控制台</div>
           </div>
         </div>
+        {fastcas && <a className="btn-primary mb-4 w-full justify-center" href={`/api/auth/fastcas/login?${new URLSearchParams({ returnTo: `/${location.hash}` })}`}>
+          <LogIn className="h-4 w-4" /> 使用 FastCAS 登录
+        </a>}
         <div className="flex items-center gap-2 rounded-lg border border-line bg-bg px-3 focus-within:border-faint">
           <KeyRound className="h-4 w-4 shrink-0 text-faint" />
           <input
-            autoFocus
+            autoFocus={!fastcas}
             type="password"
             className="w-full bg-transparent py-2 font-mono text-[13px] text-fg outline-none placeholder:text-faint"
             style={{ fontSize: undefined }}
-            placeholder="访问令牌"
+            placeholder="访问密钥"
+            aria-label="访问密钥"
             value={token}
             onChange={(e) => setToken(e.target.value)}
           />
         </div>
-        {err && <div className="mt-2 text-[12px] text-bad">{err}</div>}
-        <button className="btn-primary mt-4 w-full justify-center" disabled={!token || busy}>
-          {busy && <Loader2 className="h-4 w-4 animate-spin" />} 登录
+        {err && <div role="alert" className="mt-2 text-[12px] text-bad">{err}</div>}
+        <button className={`${fastcas ? "btn-ghost border border-line" : "btn-primary"} mt-4 w-full justify-center`} disabled={!token || busy}>
+          {busy && <Loader2 className="h-4 w-4 animate-spin" />} 使用密钥登录
         </button>
-        <div className="mt-3 text-[11.5px] leading-relaxed text-faint">
-          令牌在服务启动日志中打印，也保存在数据目录的 <code>token</code> 文件里；可通过环境变量 AGENTHOST_TOKEN 指定。
-        </div>
       </form>
     </div>
   );
+}
+
+function useConsoleActivity(enabled: boolean) {
+  useEffect(() => {
+    if (!enabled) return;
+    const active = () => document.visibilityState === "visible" && document.hasFocus();
+    let since = active() ? performance.now() : null;
+    const update = () => {
+      const now = performance.now();
+      if (since !== null) {
+        const seconds = Math.min(60, Math.floor((now - since) / 1000));
+        if (seconds > 0) void api.reportActivity(seconds).catch(() => undefined);
+      }
+      since = active() ? now : null;
+    };
+    const timer = window.setInterval(update, 30_000);
+    document.addEventListener("visibilitychange", update);
+    window.addEventListener("focus", update);
+    window.addEventListener("blur", update);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", update);
+      window.removeEventListener("focus", update);
+      window.removeEventListener("blur", update);
+    };
+  }, [enabled]);
 }
 
 function Toasts() {
@@ -135,15 +175,20 @@ function MobileBar({ route, onMenu }: { route: Route; onMenu: () => void }) {
 
 export default function App() {
   const [auth, setAuth] = useState<"checking" | "need" | "ok">("checking");
+  const [fastcasEnabled, setFastcasEnabled] = useState(false);
+  const [fastcasAuthenticated, setFastcasAuthenticated] = useState(false);
   const route = useRoute();
   const [drawer, setDrawer] = useState(false);
   // Close the drawer whenever the page changes.
   const routeKey = JSON.stringify(route);
   useEffect(() => setDrawer(false), [routeKey]);
+  useConsoleActivity(auth === "ok" && fastcasAuthenticated);
 
   const check = async () => {
     try {
       const a = await api.auth();
+      setFastcasEnabled(a.fastcasEnabled);
+      setFastcasAuthenticated(a.fastcasAuthenticated);
       if (a.authenticated) {
         setAuth("ok");
         connect();
@@ -157,6 +202,7 @@ export default function App() {
   useEffect(() => {
     setUnauthorizedHandler(() => {
       disconnect();
+      setFastcasAuthenticated(false);
       setAuth("need");
     });
     void check();
@@ -169,7 +215,7 @@ export default function App() {
         <Loader2 className="h-5 w-5 animate-spin" />
       </div>
     );
-  if (auth === "need") return <Login onDone={check} />;
+  if (auth === "need") return <Login onDone={check} fastcas={fastcasEnabled} />;
 
   return (
     <div className="flex h-full">

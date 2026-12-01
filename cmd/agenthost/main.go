@@ -243,7 +243,7 @@ func printBanner(addr, token string) {
 	}
 	fmt.Fprintln(os.Stderr, "")
 	fmt.Fprintln(os.Stderr, "  AgentHost is running.")
-	if token != "" {
+	if token != "" && strings.TrimSpace(os.Getenv("AGENTHOST_TOKEN")) == "" {
 		fmt.Fprintf(os.Stderr, "  Open:  http://%s/?token=%s\n", host, token)
 		fmt.Fprintf(os.Stderr, "  Token: %s\n", token)
 	} else {

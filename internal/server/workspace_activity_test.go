@@ -15,7 +15,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"agenthost/internal/engine"
 	"agenthost/internal/node"
@@ -24,12 +23,15 @@ import (
 const workspacePath = "/api/integrations/fastresearch/workspace"
 
 type workspaceIssuer struct {
-	server  *httptest.Server
-	key     *rsa.PrivateKey
-	mu      sync.Mutex
-	live    map[string]any
-	status  int
-	jwksURL string
+	server     *httptest.Server
+	key        *rsa.PrivateKey
+	mu         sync.Mutex
+	live       map[string]any
+	status     int
+	jwksURL    string
+	loginNonce string
+	role       string
+	activity   chan []activityEvent
 }
 
 func newWorkspaceIssuer(t *testing.T) *workspaceIssuer {
@@ -38,7 +40,7 @@ func newWorkspaceIssuer(t *testing.T) *workspaceIssuer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &workspaceIssuer{key: key, status: http.StatusOK}
+	f := &workspaceIssuer{key: key, status: http.StatusOK, role: "admin", activity: make(chan []activityEvent, 4)}
 	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -48,7 +50,34 @@ func newWorkspaceIssuer(t *testing.T) *workspaceIssuer {
 			if f.jwksURL != "" {
 				jwks = f.jwksURL
 			}
-			writeJSON(w, 200, map[string]any{"issuer": f.server.URL, "jwks_uri": jwks, "introspection_endpoint": f.server.URL + "/introspect"})
+			writeJSON(w, 200, map[string]any{"issuer": f.server.URL, "jwks_uri": jwks, "introspection_endpoint": f.server.URL + "/introspect", "authorization_endpoint": f.server.URL + "/authorize", "token_endpoint": f.server.URL + "/token", "userinfo_endpoint": f.server.URL + "/userinfo"})
+		case "/token":
+			id, secret, ok := r.BasicAuth()
+			if !ok || id != "agenthost" || secret != "secret" || r.FormValue("code") != "issued-code" || r.FormValue("code_verifier") == "" || r.FormValue("redirect_uri") != f.server.URL+consoleCallback {
+				t.Error("invalid browser token exchange")
+				w.WriteHeader(400)
+				return
+			}
+			idToken := f.token(t, map[string]any{"sub": "console-user", "nonce": f.loginNonce, "aud": "agenthost"})
+			writeJSON(w, 200, map[string]any{"access_token": "browser-access", "token_type": "Bearer", "expires_in": 3600, "id_token": idToken})
+		case "/userinfo":
+			if r.Header.Get("Authorization") != "Bearer browser-access" {
+				w.WriteHeader(401)
+				return
+			}
+			writeJSON(w, 200, map[string]string{"sub": "console-user", "role": f.role})
+		case "/api/v1/telemetry/events":
+			id, secret, ok := r.BasicAuth()
+			var eventBatch struct {
+				Events []activityEvent `json:"events"`
+			}
+			if !ok || id != "agenthost" || secret != "secret" || r.Header.Get("X-FastCAS-Activity-Aggregation") != "daily" || json.NewDecoder(r.Body).Decode(&eventBatch) != nil {
+				t.Error("invalid telemetry request")
+				w.WriteHeader(400)
+				return
+			}
+			f.activity <- eventBatch.Events
+			writeJSON(w, 200, map[string]int{"accepted": len(eventBatch.Events)})
 		case "/jwks":
 			writeJSON(w, 200, map[string]any{"keys": []any{map[string]any{
 				"kty": "RSA", "kid": "test-key", "alg": "RS256", "use": "sig",
@@ -88,6 +117,7 @@ func newWorkspaceIssuer(t *testing.T) *workspaceIssuer {
 	t.Setenv("AGENTHOST_FASTCAS_CLIENT_ID", "agenthost")
 	t.Setenv("AGENTHOST_FASTCAS_CLIENT_SECRET", "secret")
 	t.Setenv("AGENTHOST_FASTCAS_ALLOW_LOOPBACK_HTTP", "true")
+	t.Setenv("AGENTHOST_FASTCAS_REDIRECT_URI", "")
 	t.Setenv("AGENTHOST_FASTRESEARCH_CLIENT_ID", "")
 	return f
 }
@@ -267,46 +297,36 @@ func TestWorkspaceLiveActivity(t *testing.T) {
 		if _, err := time.Parse(time.RFC3339, result.UpdatedAt); err != nil {
 			t.Fatal(err)
 		}
-		if result.Items == nil || len(result.Items) > 6 || len(result.Metrics) != 3 {
+		if len(result.Items) != 4 || len(result.Metrics) != 3 {
 			t.Fatalf("invalid bounds: %+v", result)
 		}
-		for _, item := range result.Items {
-			if item.Path != "/" || len(item.Title) > 1000 || !utf8.ValidString(item.Title) {
+		for i, path := range []string{"/#/", "/#/runs", "/#/tasks", "/#/servers"} {
+			if item := result.Items[i]; item.Path != path || item.Kind != "shortcut" {
 				t.Fatalf("invalid item: %+v", item)
 			}
 		}
 		return result
 	}
 	result := read()
-	if result.Metrics[0].Value != 1 || result.Metrics[1].Value != 0 || result.Metrics[2].Value != 0 || len(result.Items) != 1 || result.Items[0].Kind != "node" {
+	if result.Metrics[0].Value != 1 || result.Metrics[1].Value != 0 || result.Metrics[2].Value != 0 {
 		t.Fatalf("unexpected initial state: %+v", result)
 	}
 	local.SetInfo(func(info *node.Info) { info.Online = false })
 	result = read()
-	if result.Metrics[0].Value != 0 || len(result.Items) != 0 {
+	if result.Metrics[0].Value != 0 {
 		t.Fatalf("offline node counted: %+v", result)
 	}
 	local.SetInfo(func(info *node.Info) { info.Online = true })
-	var latestID string
 	for i := 0; i < 8; i++ {
 		title := fmt.Sprintf("session %d", i)
-		if i == 7 {
-			title = strings.Repeat("界", 400)
-		}
-		session, err := eng.CreateSession(title, dir, node.LocalID)
+		_, err := eng.CreateSession(title, dir, node.LocalID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		latestID = session.ID
 	}
 	result = read()
-	if result.Metrics[1].Value != 8 || len(result.Items) != 6 || result.Items[0].ID != "session:"+latestID {
-		t.Fatalf("state not live/recent: %+v", result)
-	}
-	for _, item := range result.Items {
-		if _, err := time.Parse(time.RFC3339, item.OccurredAt); err != nil {
-			t.Fatal(err)
-		}
+	if result.Metrics[1].Value != 8 || len(result.Items) != 4 {
+		t.Fatalf("state requires live counts and fixed shortcuts: %+v", result)
 	}
 	if w := workspaceRequest(h, "POST", "Bearer "+f.token(t, nil), `{"subject":"user"}`); w.Code != 401 {
 		t.Fatalf("default client accepted despite override: %d", w.Code)
