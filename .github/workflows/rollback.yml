@@ -14,7 +14,7 @@ permissions:
 jobs:
   rollback:
     if: github.ref == 'refs/heads/master'
-    uses: FastR-D/FastDeploy/.github/workflows/rollback.yml@b71badf93aea10cb9a6b1188389db8985f6faded
+    uses: FastR-D/FastDeploy/.github/workflows/rollback.yml@608bff0ec64793dff08d3e8155cc28ad3b286a0e
     with:
       app: agenthost
       expected-release: ${{ inputs.expected-release }}
