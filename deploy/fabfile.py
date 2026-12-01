@@ -14,7 +14,7 @@ Requirements:
     pip install fabric
 
 Configuration in deploy/.fab.env:
-    AGENTHOST_HOST          SSH target, e.g. root@8.219.191.172
+    AGENTHOST_HOST          SSH alias or user@host from local configuration
     AGENTHOST_DIR           remote install directory (default /work/agenthost-linux-amd64)
     AGENTHOST_SSH_KEY       path to SSH private key (e.g. ~/.ssh/id_ed25519)
     AGENTHOST_SSH_PASSWORD  or use password auth
@@ -41,7 +41,7 @@ def _load_env():
 
 _load_env()
 
-DEFAULT_HOST    = os.environ.get("AGENTHOST_HOST", "root@8.219.191.172")
+DEFAULT_HOST    = os.environ.get("AGENTHOST_HOST", "")
 REMOTE_DIR      = os.environ.get("AGENTHOST_DIR",  "/work/agenthost-linux-amd64")
 DEPLOY_KEY      = os.environ.get("AGENTHOST_SSH_KEY", "")
 DEPLOY_PASSWORD = os.environ.get("AGENTHOST_SSH_PASSWORD", "")
@@ -50,6 +50,8 @@ REPO_ROOT       = Path(__file__).parent.parent  # project root
 
 def _conn(host=None):
     host = host or DEFAULT_HOST
+    if not host:
+        raise SystemExit("Set AGENTHOST_HOST in deploy/.fab.env or pass --host.")
     kwargs = {}
     if DEPLOY_KEY:
         kwargs["connect_kwargs"] = {"key_filename": os.path.expanduser(DEPLOY_KEY)}

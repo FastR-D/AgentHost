@@ -7,7 +7,7 @@
 #### 当前状态
 
 - **Git**: master 分支，tag `v0.1.0`
-- **服务器**: `8.219.191.172`，agenthost 跑在 `/work/agenthost-linux-amd64`，`0.0.0.0:8080`，Caddy 在 80/443 反代
+- **服务器**: 通过本机私有 SSH 配置的 `fastrd-agenthost` 别名接入。此时 AgentHost 跑在 `/work/agenthost-linux-amd64`，Caddy 在 80/443 反代。
 - **域名**: `labs.fastrd.io`，有 Let's Encrypt 证书，HTTPS/WSS 正常
 - **登录 token / 节点 token**: 不写进仓库；`cd deploy && fab token` / `fab node-token` 查看（服务器上的 `data/token`、`data/node-token`）
 - **部署**: `cd deploy && fab deploy`（Docker 交叉编译 → 上传 → 停旧进程 → 加载 `.env` 启动 → 8080 健康检查）
